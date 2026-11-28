@@ -281,7 +281,7 @@
       <div class="intro">
         <p>Fly Captain Clooky up the river and zap the bad guys with your purple laser! <button class="more-btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="moreText">… more</button></p>
         <div class="more" id="moreText" hidden>
-          <p>Watch out for fox rafts, hawks, raccoons, anacondas, red aliens (two zaps!), the wolf-snake and the big eagle. Fly over GRUBS crates to fill your feed. Blast the sandbag walls, and never shoot the medic chicks!</p>
+          <p>Watch out for fox rafts, hawks, raccoons, anacondas, red aliens (two zaps!), the wolf-snake and the big eagle. Fly over GRUBS crates to fill your feed, and grab floating corn for points. Blast the sandbag walls, and never shoot the medic chicks!</p>
           <p>Arrows or A/D to steer, Up/Down for speed, Space to fire. Press SPACE or tap Play to start.</p>
         </div>
       </div>
@@ -348,7 +348,7 @@
     invulnerableSeconds: 2,
     bumpSeconds: 0.5,         // bonking a riverbank: the river pauses this long (no life lost)
     points: {
-      fox: 30, hawk: 100, raccoon: 60, anaconda: 80, eagle: 150, alien: 150, wolfsnake: 500, crate: 20, medic: -100, bonk: -100, wall: 50,
+      fox: 30, hawk: 100, raccoon: 60, anaconda: 80, eagle: 150, alien: 150, wolfsnake: 500, crate: 20, medic: -100, bonk: -100, wall: 50, corn: 5,
       levelBonus: 500, feedBonusMax: 250
     },
     level: {
@@ -376,7 +376,8 @@
       maxWidth: Math.max(96, 196 - d * 18),       // widest river   (level 1: 196, level 3: 160, level 7+: 96)
       drift: Math.min(2.8, 1.1 + d * 0.3),        // how quickly the river bends (pixels per row)
       enemySpeed: Math.min(2.4, 1 + d * 0.13),
-      enemiesPerSection: Math.round(Math.min(24, 10 + d * 2) * CONFIG.level.sectionLength / 1400),   // same enemy density whatever the section length
+      enemiesPerSection: Math.round(Math.min(22, 10 + d * 1.5)),   // level 1: 10 per section, then 1 or 2 more each level, up to 22
+      cornTrails: d < 4 ? 3 : 2,                    // little trails of corn to fly through for points and a bit of feed
       islandsPerSection: d < 3 ? 1 : 2,            // islands between each pair of sandbag walls
       islandMax: Math.min(100, 44 + d * 12),       // widest an island gets
       channel: Math.max(32, 46 - d * 3),           // each side of an island stays at least this wide
@@ -553,6 +554,7 @@
     chitter()  { [1400, 1700, 1300].forEach((f, i) => tone(f, 0.04, 'square', 0.03, 0, i * 0.05)); },
     warble()   { [620, 940, 620, 940, 1250].forEach((f, i) => tone(f, 0.05, 'triangle', 0.035, 0, i * 0.045)); },
     splash()   { noise(0.3, 0.08, 2600, 500); },
+    corn()     { tone(1320 + Math.random() * 180, 0.05, 'square', 0.03); },
     powerUp()  { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.09, 'square', 0.05, 0, 0.35 + i * 0.07)); },
     start()    { tone(523, 0.08, 'square', 0.05); tone(659, 0.08, 'square', 0.05, 0, 0.09); tone(784, 0.12, 'square', 0.05, 0, 0.18); }
   };
@@ -623,8 +625,9 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   const HIT = {                    // hit boxes (width, height), centred on the object
-    fox: [20, 10], hawk: [18, 10], raccoon: [14, 12], alien: [14, 12], wolfsnake: [16, 14], anaconda: [12, 12], eagle: [22, 12], crate: [24, 16], medic: [14, 10]
+    fox: [20, 10], hawk: [18, 10], raccoon: [14, 12], alien: [14, 12], wolfsnake: [16, 14], anaconda: [12, 12], eagle: [22, 12], crate: [24, 16], medic: [14, 10], corn: [10, 10]
   };
+  const CORN = { perTrail: 4, step: 11, feed: 0.03 };   // kernels in a trail, gap between them, feed each one gives
   const REFILL_ZONE = [24, 30];    // flying through this area around a crate refills feed
 
   function buildLevel(level) {
@@ -757,6 +760,29 @@
         }
         used.push(y);
       }
+      // Medic chicks (don't shoot!), placed before the enemies so a busy section still gets one
+      for (let i = 0; i < D.medicsPerSection; i++) {
+        let y = s0 + 160 + rng() * (sectionLength - 320), tries = 0;
+        while (!free(y) && tries++ < 10) y = s0 + 160 + rng() * (sectionLength - 320);
+        if (!free(y)) continue;
+        plan.push({ type: 'medic', x: waterX(y, 12), y }); used.push(y);
+      }
+      // Corn trails: a short wiggly line of kernels in open water (placed before the enemies, which fit around them)
+      const len = (CORN.perTrail - 1) * CORN.step;
+      const gapFor = y0 => !used.some(u => u > y0 - 14 && u < y0 + len + 14) && !tooCloseToWall(y0) && !tooCloseToWall(y0 + len);
+      for (let i = 0; i < D.cornTrails; i++) {
+        let y0 = s0 + 100 + (i + rng() * 0.5) * ((sectionLength - 220) / D.cornTrails), tries = 0;
+        while (!gapFor(y0) && tries++ < 16) y0 += 9;   // slide along to the next gap between enemies
+        if (!gapFor(y0) || y0 + len > s1 - 40) continue;
+        let x = waterX(y0, 18), dx = (rng() < 0.5 ? -1 : 1) * (3 + rng() * 4);
+        for (let k = 0; k < CORN.perTrail; k++) {
+          const ky = y0 + k * CORN.step;
+          if (!isWater(ky, x + dx, 10)) dx = -dx;
+          if (isWater(ky, x + dx, 10)) x += dx;
+          if (isWater(ky, x, 8)) plan.push({ type: 'corn', x: Math.round(x), y: ky });
+        }
+        used.push(y0 + len / 2);
+      }
       // Enemies, spread through the section (some worlds swap in their own enemies)
       const weights = { ...D.weights, ...(themeFor(level).enemies || {}) };
       const types = Object.keys(weights).filter(k => weights[k] > 0);
@@ -764,7 +790,7 @@
       for (let i = 0; i < D.enemiesPerSection; i++) {
         let y = s0 + 90 + (i + 0.2 + rng() * 0.6) * ((sectionLength - 150) / D.enemiesPerSection);
         let tries = 0;
-        while (!free(y) && tries++ < 6) y += 28;
+        while (!free(y) && tries++ < 12) y += 14;
         if (!free(y)) continue;
         let pick = rng() * total, type = types[0];
         for (const k of types) { if (pick < weights[k]) { type = k; break; } pick -= weights[k]; }
@@ -787,13 +813,6 @@
         else plan.push({ type, x: waterX(y, 14), y, dir: rng() < 0.5 ? -1 : 1 });
         used.push(y);
       }
-      // Medic chicks (don't shoot!)
-      for (let i = 0; i < D.medicsPerSection; i++) {
-        let y = s0 + 160 + rng() * (sectionLength - 320), tries = 0;
-        while (!free(y) && tries++ < 10) y = s0 + 160 + rng() * (sectionLength - 320);
-        if (!free(y)) continue;
-        plan.push({ type: 'medic', x: waterX(y, 12), y }); used.push(y);
-      }
     }
     // Make sure every level has an eagle early on, in the first section
     if (!plan.some(o => o.type === 'eagle' && o.y < startLength + sectionLength)) {
@@ -801,7 +820,7 @@
         let room = W;
         const side = bankL(y) >= W - bankR(y) ? -1 : 1;
         for (let yy = y - 4; yy <= y + 40; yy += ROW) room = Math.min(room, side < 0 ? bankL(yy) : W - bankR(yy));
-        if (room < 22 || plan.some(o => Math.abs(o.y - y) < 40 || Math.abs(o.y - (y + 34)) < 30)) continue;
+        if (room < 22 || plan.some(o => o.type !== 'corn' && (Math.abs(o.y - y) < 40 || Math.abs(o.y - (y + 34)) < 30))) continue;
         const tx = side < 0 ? Math.round(room / 2) : W - Math.round(room / 2);
         trees.push({ type: 'redwood', side, x: tx - 7, y });
         plan.push({ type: 'eagle', x: tx, y: y + 34, side });
@@ -1272,6 +1291,14 @@
     return Math.abs(ax - bx) * 2 < aw + bw && Math.abs(ay - by) * 2 < ah + bh;
   }
 
+  function eatCorn(o) {
+    o.alive = false;
+    addScore(CONFIG.points.corn);
+    feed = Math.min(1, feed + CORN.feed);
+    sfx.corn();
+    for (let i = 0; i < 4; i++) particles.push({ kind: 'bit', x: o.x + (Math.random() - 0.5) * 6, wy: o.y, vx: (Math.random() - 0.5) * 40, vy: 15 + Math.random() * 25, life: 0.4, color: i % 2 ? '#FFE680' : '#FFFFFF' });
+  }
+
   function hitObject(o) {
     const P = CONFIG.points;
     if (o.type === 'wall') {
@@ -1493,7 +1520,7 @@
           if (pts.some(([x, y]) => Math.abs(y - o.y) < 7 && x > lv.bankL(o.y) && x < lv.bankR(o.y))) { l.used = true; hitObject(o); }
           continue;
         }
-        if (o.type === 'crate' && !o.landed) continue;
+        if (o.type === 'corn' || (o.type === 'crate' && !o.landed)) continue;
         if (o.type === 'anaconda' && o.k < 0.3) continue;
         if (o.type === 'medic' && l.triple) continue;          // triple beams fly right past medic chicks
         const [bw, bh] = HIT[o.type];
@@ -1508,6 +1535,10 @@
       if (!o.alive) continue;
       if (o.type === 'wall') {
         if (Math.abs(dist - o.y) < 8) { die('wall'); return; }
+        continue;
+      }
+      if (o.type === 'corn') {
+        if (boxHit(px, dist, 12, 10, o.x, o.y, HIT.corn[0], HIT.corn[1])) eatCorn(o);
         continue;
       }
       if (o.type === 'crate' && !o.landed) continue;
@@ -1883,6 +1914,16 @@
     rect(x - 12, cy - 8, 1, 16, '#6E4420'); rect(x + 11, cy - 8, 1, 16, '#6E4420');
     sprite(['..#..', '.###.', '#####', '.#.#.'], x - 2, cy - 6, { '#': '#FFF4E0' });   // star
     stencil('GRUBS', x - 10, cy + 0, '#FFF4E0');
+  }
+
+  // A floating corn kernel that bobs gently on the water
+  function drawCorn(x, y, wy) {
+    const b = Math.round(Math.sin(clock * 4 + wy * 0.3));
+    rect(x - 3, y + 3, 6, 1, lv.theme.streak);         // ripple
+    rect(x - 2, y - 3 + b, 4, 5, '#C88A10');           // outline
+    rect(x - 1, y - 4 + b, 2, 1, '#C88A10');
+    rect(x - 1, y - 3 + b, 2, 4, '#FFD23F');
+    rect(x - 1, y - 2 + b, 1, 1, '#FFF4B0');           // shine
   }
 
   function drawMedic(x, y) {
@@ -2325,6 +2366,7 @@
       else if (o.type === 'fox') drawFox(o.x, y, o.dir);
       else if (o.type === 'medic') drawMedic(o.x + (o.wobble > 0 ? Math.round(Math.sin(clock * 40)) : 0), y);
       else if (o.type === 'crate' && o.landed) drawCrate(o.x, y, 0);
+      else if (o.type === 'corn') drawCorn(o.x, y, o.y);
       else if (o.type === 'anaconda') drawAnaconda(o, y);
       else if (o.type === 'wolfsnake') drawWolfsnake(o, y);
     }
